@@ -5,8 +5,8 @@ Audits AWS Application Load Balancer (ALB) target group health and Amazon EKS po
 failure states (CrashLoopBackOff, OOMKilled, ImagePullBackOff) and emits a structured
 incident triage JSON report.
 
-Defaults to `--dry-run` mode ($0 cost, zero AWS credentials required) using realistic
-mock payloads so CI pipelines and local demos work deterministically.
+Defaults to `--dry-run` mode ($0.00 cost, zero AWS credentials required) using realistic
+sanitized enterprise payloads so CI pipelines and local demos work deterministically.
 """
 
 from __future__ import annotations
@@ -28,6 +28,13 @@ except ImportError:  # pragma: no cover
     BotoCoreError = Exception
     ClientError = Exception
 
+SANITIZED_METADATA: dict[str, str] = {
+    "cost_center": "CC-401-PLATFORM",
+    "owner": "platform-sre-team",
+    "application": "core-platform-api",
+    "domain": "api.example.com",
+}
+
 
 def setup_logger(level: str = "INFO") -> logging.Logger:
     logger = logging.getLogger("alb_eks_health_auditor")
@@ -44,10 +51,11 @@ def setup_logger(level: str = "INFO") -> logging.Logger:
 
 
 def get_mock_alb_targets() -> list[dict[str, Any]]:
-    """Realistic offline mock ALB target group health payload."""
+    """Realistic offline mock ALB target group health payload for api.example.com."""
     return [
         {
-            "target_group": "finops-ha-core-prod-tg",
+            "target_group": "core-platform-api-prod-tg",
+            "domain": "api.example.com",
             "target_id": "10.20.32.41",
             "port": 8080,
             "availability_zone": "us-east-2a",
@@ -56,7 +64,8 @@ def get_mock_alb_targets() -> list[dict[str, Any]]:
             "description": "Target passed HTTP 200 /health check",
         },
         {
-            "target_group": "finops-ha-core-prod-tg",
+            "target_group": "core-platform-api-prod-tg",
+            "domain": "api.example.com",
             "target_id": "10.20.48.87",
             "port": 8080,
             "availability_zone": "us-east-2b",
@@ -65,7 +74,8 @@ def get_mock_alb_targets() -> list[dict[str, Any]]:
             "description": "Health checks failed with these codes: [502]",
         },
         {
-            "target_group": "finops-ha-core-prod-tg",
+            "target_group": "core-platform-api-prod-tg",
+            "domain": "api.example.com",
             "target_id": "10.20.64.19",
             "port": 8080,
             "availability_zone": "us-east-2c",
@@ -77,11 +87,12 @@ def get_mock_alb_targets() -> list[dict[str, Any]]:
 
 
 def get_mock_eks_pods() -> list[dict[str, Any]]:
-    """Realistic offline mock EKS pod status payload."""
+    """Realistic offline mock EKS 1.31+ pod status payload."""
     return [
         {
             "namespace": "production",
-            "pod": "finops-orders-api-7f9d8c4b6-9xk2p",
+            "pod": "core-platform-api-7f9d8c4b6-9xk2p",
+            "application": "core-platform-api",
             "node": "ip-10-20-32-101.us-east-2.compute.internal",
             "phase": "Running",
             "container_state": "Running",
@@ -90,7 +101,8 @@ def get_mock_eks_pods() -> list[dict[str, Any]]:
         },
         {
             "namespace": "production",
-            "pod": "finops-orders-api-7f9d8c4b6-m4q7r",
+            "pod": "core-platform-api-7f9d8c4b6-m4q7r",
+            "application": "core-platform-api",
             "node": "ip-10-20-48-204.us-east-2.compute.internal",
             "phase": "Running",
             "container_state": "CrashLoopBackOff",
@@ -99,7 +111,8 @@ def get_mock_eks_pods() -> list[dict[str, Any]]:
         },
         {
             "namespace": "production",
-            "pod": "billing-worker-5d8f7b9c2-t8v1n",
+            "pod": "core-platform-api-worker-5d8f7b9c2-t8v1n",
+            "application": "core-platform-api",
             "node": "ip-10-20-64-112.us-east-2.compute.internal",
             "phase": "Pending",
             "container_state": "ImagePullBackOff",
@@ -128,6 +141,7 @@ def fetch_live_alb_targets(region: str, target_group_arn: str | None) -> list[di
             results.append(
                 {
                     "target_group": tg.get("TargetGroupName", tg["TargetGroupArn"]),
+                    "domain": SANITIZED_METADATA["domain"],
                     "target_id": target.get("Id"),
                     "port": target.get("Port"),
                     "availability_zone": target.get("AvailabilityZone"),
@@ -146,6 +160,7 @@ def fetch_live_eks_pods(namespace: str) -> list[dict[str, Any]]:
     pods: list[dict[str, Any]] = []
     for item in raw.get("items", []):
         meta = item.get("metadata", {})
+        labels = meta.get("labels", {})
         status = item.get("status", {})
         c_statuses = status.get("containerStatuses", [])
         c_state = "Unknown"
@@ -165,6 +180,7 @@ def fetch_live_eks_pods(namespace: str) -> list[dict[str, Any]]:
             {
                 "namespace": meta.get("namespace", namespace),
                 "pod": meta.get("name"),
+                "application": labels.get("app.kubernetes.io/name", labels.get("app", SANITIZED_METADATA["application"])),
                 "node": item.get("spec", {}).get("nodeName"),
                 "phase": status.get("phase"),
                 "container_state": c_state,
@@ -202,7 +218,7 @@ def build_triage_report(
                 "runbook": "runbooks/01-alb-502-bad-gateway.md",
                 "action": (
                     f"Target returned {target.get('reason')}. Verify target port, security group ingress, "
-                    "and /health probe latency."
+                    "keep-alive timeout alignment, and /health probe latency."
                 ),
             }
         )
@@ -230,6 +246,7 @@ def build_triage_report(
         "mode": "dry-run" if dry_run else "live",
         "region": region,
         "eks_cluster": cluster,
+        "tags": dict(SANITIZED_METADATA),
         "overall_status": overall_status,
         "summary": {
             "alb_targets_total": len(alb_targets),
@@ -245,17 +262,17 @@ def build_triage_report(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Audit AWS ALB target group health and EKS pod failures into a triage JSON report."
+        description="Audit AWS ALB target group health and EKS pod failures into an incident triage JSON report."
     )
     parser.add_argument("--region", default="us-east-2", help="AWS region (default: us-east-2)")
-    parser.add_argument("--cluster", default="finops-ha-core-prod-eks", help="Amazon EKS cluster name")
+    parser.add_argument("--cluster", default="core-platform-prod-eks", help="Amazon EKS cluster name")
     parser.add_argument("--namespace", default="production", help="Kubernetes namespace to inspect")
     parser.add_argument("--target-group-arn", default=None, help="Optional specific ALB Target Group ARN")
     parser.add_argument(
         "--dry-run",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Use realistic offline mock AWS/EKS payloads ($0, default: true). Pass --no-dry-run for live AWS.",
+        help="Use realistic offline mock AWS/EKS payloads ($0.00 cost, default: true). Pass --no-dry-run for live AWS.",
     )
     parser.add_argument("--output", default=None, help="Optional path to write triage JSON report")
     parser.add_argument(

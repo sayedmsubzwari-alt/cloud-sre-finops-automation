@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_live:
-        description: "Set true ONLY for live AWS/Dynatrace integration runs (requires secrets)"
+        description: "Set true ONLY for live AWS/Dynatrace integration runs (requires live cloud secrets)"
         required: false
         default: false
         type: boolean
@@ -35,7 +35,7 @@ jobs:
       - name: Run Pytest Suite
         run: python -m pytest -v
 
-      - name: Validate Observability YAML Configs
+      - name: Validate Observability & Workflow YAML Configs
         run: |
           python3 - <<'PYEOF'
           import pathlib, yaml
@@ -45,24 +45,24 @@ jobs:
           otel = yaml.safe_load(pathlib.Path("observability/otel-collector-config.yaml").read_text(encoding="utf-8"))
           assert "otlphttp/dynatrace" in otel["exporters"], "Dynatrace OTLP exporter block missing"
           assert "prometheus" in otel["exporters"], "Prometheus local exporter missing"
-          print("All observability YAML configs validated cleanly at $0!")
+          print("All observability YAML configs validated cleanly at $0.00!")
           PYEOF
 
       - name: Execute CLI Tools in $0 --dry-run Mode
         run: |
           python scripts/alb_eks_health_auditor.py --dry-run
           python scripts/finops_waste_remediator.py --dry-run --output-json /tmp/finops.json --output-csv /tmp/finops.csv
-          python scripts/dynatrace_slo_checker.py --dry-run --service finops-orders-api
+          python scripts/dynatrace_slo_checker.py --dry-run --service core-platform-api
           # Verify simulated SLO breach returns exit code 2 to trigger CI/CD rollback
           set +e
           python scripts/dynatrace_slo_checker.py --dry-run --simulate-breach
           RC=$?
           set -e
           test "$RC" -eq 2
-          echo "All SRE & FinOps dry-run CLI checks passed (including rollback exit code 2)!"
+          echo "All SRE & FinOps dry-run CLI checks passed at $0.00 (including rollback exit code 2)!"
 
   live-audit-gated:
-    name: Manual Live AWS & Dynatrace Audit (Gated)
+    name: Manual Live AWS & Dynatrace Audit (Strictly Gated)
     needs: test-and-dry-run-cli
     if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
     runs-on: ubuntu-latest
@@ -72,4 +72,5 @@ jobs:
 
       - name: Live Audit Guardrail Notice
         run: |
-          echo "Manual live audit requested. Configure AWS OIDC & DYNATRACE_API_TOKEN secrets to execute --no-dry-run."
+          echo "Manual live audit requested via workflow_dispatch (deploy_live=true)."
+          echo "Configure AWS OIDC role & DYNATRACE_API_TOKEN secrets before invoking --no-dry-run."

@@ -1,5 +1,5 @@
 # OpenTelemetry Collector Configuration
-# Runs 100% FREE locally with Prometheus + OTLP receivers, while keeping a documented
+# Runs 100% FREE ($0.00) locally with Prometheus + OTLP receivers, while keeping a documented
 # Dynatrace OTLP HTTP exporter ready for enterprise SaaS ingestion without vendor lock-in.
 
 receivers:
@@ -13,7 +13,7 @@ receivers:
   prometheus:
     config:
       scrape_configs:
-        - job_name: finops-orders-api
+        - job_name: core-platform-api
           scrape_interval: 15s
           static_configs:
             - targets: ["host.docker.internal:8080"]
@@ -28,13 +28,19 @@ processors:
     send_batch_size: 1024
     timeout: 5s
 
-  # FinOps cardinality guardrail: drop high-cardinality pod/request attributes before SaaS export
+  # FinOps cardinality guardrail: drop high-cardinality attributes & attach sanitized FinOps tags
   attributes/finops_filter:
     actions:
       - key: http.user_agent
         action: delete
-      - key: environment
-        value: dev
+      - key: cost_center
+        value: CC-401-PLATFORM
+        action: upsert
+      - key: owner
+        value: platform-sre-team
+        action: upsert
+      - key: application
+        value: core-platform-api
         action: upsert
 
 exporters:
@@ -65,7 +71,8 @@ service:
       receivers: [otlp]
       processors: [memory_limiter, attributes/finops_filter, batch]
       exporters: [debug]
+      # Append `otlphttp/dynatrace` in production when DYNATRACE_API_TOKEN is configured.
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, attributes/finops_filter, batch]
       exporters: [debug]

@@ -1,5 +1,5 @@
-# Dynatrace Operator / OneAgent Helm Values for Amazon EKS (CloudNative FullStack)
-# Reference deployment:
+# Dynatrace Operator / OneAgent Helm Values for Amazon EKS 1.31+ (CloudNative FullStack)
+# Reference deployment (WARNING: requires active EKS cluster & Dynatrace license in live accounts):
 #   helm upgrade --install dynatrace-operator oci://public.ecr.aws/dynatrace/dynatrace-operator \
 #     --namespace dynatrace --create-namespace -f observability/dynatrace-oneagent-values.yaml
 
@@ -48,8 +48,9 @@ dynakube:
           operator: Exists
       args:
         - --set-host-group=eks-us-east-2-prod
-        - --set-host-tag=CostCenter=CC-4100-CLOUD-PLATFORM
-        - --set-host-tag=Owner=platform-sre-chicago
+        - --set-host-tag=CostCenter=CC-401-PLATFORM
+        - --set-host-tag=Owner=platform-sre-team
+        - --set-host-tag=Application=core-platform-api
       oneAgentResources:
         requests:
           cpu: 100m

@@ -8,7 +8,7 @@ Identifies idle/orphaned AWS resources and cost anomalies:
   4. AWS Cost Explorer Anomalies (unexpected spend spikes)
 
 Outputs both structured JSON and CSV monthly/annualized savings reports.
-Strictly defaults to `--dry-run` ($0 cost, zero AWS credentials required).
+Strictly defaults to `--dry-run` ($0.00 cost, zero AWS credentials required).
 """
 
 from __future__ import annotations
@@ -30,8 +30,11 @@ except ImportError:  # pragma: no cover
     BotoCoreError = Exception
     ClientError = Exception
 
+DEFAULT_COST_CENTER = "CC-401-PLATFORM"
+DEFAULT_OWNER = "platform-sre-team"
+DEFAULT_APPLICATION = "core-platform-api"
 
-EBS_MONTHLY_RATE_PER_GB = {
+EBS_MONTHLY_RATE_PER_GB: dict[str, float] = {
     "gp3": 0.08,
     "gp2": 0.10,
     "io1": 0.125,
@@ -64,7 +67,9 @@ def get_mock_waste_findings(region: str) -> list[dict[str, Any]]:
             "resource_type": "EBS_VOLUME",
             "resource_id": "vol-0a1b2c3d4e5f67890",
             "region": region,
-            "cost_center": "CC-4100-CLOUD-PLATFORM",
+            "cost_center": DEFAULT_COST_CENTER,
+            "owner": DEFAULT_OWNER,
+            "application": DEFAULT_APPLICATION,
             "reason": "Unattached gp2 volume (250 GiB) idle for 29 days",
             "estimated_monthly_savings_usd": round(250 * EBS_MONTHLY_RATE_PER_GB["gp2"], 2),
             "recommended_action": "Create final snapshot, verify owner, and delete orphaned EBS volume",
@@ -74,7 +79,9 @@ def get_mock_waste_findings(region: str) -> list[dict[str, Any]]:
             "resource_type": "EBS_VOLUME",
             "resource_id": "vol-0987654321fedcba0",
             "region": region,
-            "cost_center": "CC-4200-DATA-ENG",
+            "cost_center": DEFAULT_COST_CENTER,
+            "owner": DEFAULT_OWNER,
+            "application": DEFAULT_APPLICATION,
             "reason": "Unattached gp3 volume (500 GiB) idle for 41 days",
             "estimated_monthly_savings_usd": round(500 * EBS_MONTHLY_RATE_PER_GB["gp3"], 2),
             "recommended_action": "Snapshot and delete unattached gp3 volume",
@@ -84,8 +91,10 @@ def get_mock_waste_findings(region: str) -> list[dict[str, Any]]:
             "resource_type": "ELASTIC_IP",
             "resource_id": "eipalloc-04ab56cd78ef90123",
             "region": region,
-            "cost_center": "CC-4100-CLOUD-PLATFORM",
-            "reason": "Unassociated public IPv4 Elastic IP (18.216.104.55)",
+            "cost_center": DEFAULT_COST_CENTER,
+            "owner": DEFAULT_OWNER,
+            "application": DEFAULT_APPLICATION,
+            "reason": "Unassociated public IPv4 Elastic IP (198.51.100.42)",
             "estimated_monthly_savings_usd": IDLE_EIP_MONTHLY_USD,
             "recommended_action": "Release unassociated Elastic IP via ec2:ReleaseAddress",
             "remediated": False,
@@ -94,8 +103,10 @@ def get_mock_waste_findings(region: str) -> list[dict[str, Any]]:
             "resource_type": "NAT_GATEWAY",
             "resource_id": "nat-0f1e2d3c4b5a69780",
             "region": region,
-            "cost_center": "CC-4100-CLOUD-PLATFORM",
-            "reason": "Dev/staging redundant NAT Gateway (< 50 MB egress over 14 days)",
+            "cost_center": DEFAULT_COST_CENTER,
+            "owner": DEFAULT_OWNER,
+            "application": DEFAULT_APPLICATION,
+            "reason": "Non-prod redundant NAT Gateway (< 50 MB egress over 14 days)",
             "estimated_monthly_savings_usd": IDLE_NAT_GW_MONTHLY_USD,
             "recommended_action": "Consolidate to single_nat_gateway=true in non-prod Terraform module",
             "remediated": False,
@@ -104,7 +115,9 @@ def get_mock_waste_findings(region: str) -> list[dict[str, Any]]:
             "resource_type": "COST_EXPLORER_ANOMALY",
             "resource_id": "anomaly-2026-12-nat-egress-01",
             "region": region,
-            "cost_center": "CC-4100-CLOUD-PLATFORM",
+            "cost_center": DEFAULT_COST_CENTER,
+            "owner": DEFAULT_OWNER,
+            "application": DEFAULT_APPLICATION,
             "reason": "Cost Explorer spike: Amazon EC2 NAT Gateway Data Processing +$182.40 above baseline",
             "estimated_monthly_savings_usd": 182.40,
             "recommended_action": "Add S3/DynamoDB VPC Gateway Endpoints ($0) to bypass NAT Gateway data processing fees",
@@ -134,6 +147,8 @@ def scan_live_aws_waste(region: str, execute: bool) -> list[dict[str, Any]]:
                 "resource_id": vol["VolumeId"],
                 "region": region,
                 "cost_center": tags.get("CostCenter", "UNALLOCATED"),
+                "owner": tags.get("Owner", "UNALLOCATED"),
+                "application": tags.get("Application", "UNALLOCATED"),
                 "reason": f"Unattached {vtype} volume ({size_gb} GiB)",
                 "estimated_monthly_savings_usd": round(size_gb * rate, 2),
                 "recommended_action": "Snapshot and delete unattached EBS volume",
@@ -155,6 +170,8 @@ def scan_live_aws_waste(region: str, execute: bool) -> list[dict[str, Any]]:
                     "resource_id": addr.get("AllocationId", addr.get("PublicIp", "unknown")),
                     "region": region,
                     "cost_center": tags.get("CostCenter", "UNALLOCATED"),
+                    "owner": tags.get("Owner", "UNALLOCATED"),
+                    "application": tags.get("Application", "UNALLOCATED"),
                     "reason": f"Unassociated Elastic IP ({addr.get('PublicIp')})",
                     "estimated_monthly_savings_usd": IDLE_EIP_MONTHLY_USD,
                     "recommended_action": "Release unassociated Elastic IP",
@@ -172,6 +189,8 @@ def scan_live_aws_waste(region: str, execute: bool) -> list[dict[str, Any]]:
                     "resource_id": nat["NatGatewayId"],
                     "region": region,
                     "cost_center": tags.get("CostCenter", "UNALLOCATED"),
+                    "owner": tags.get("Owner", "UNALLOCATED"),
+                    "application": tags.get("Application", "UNALLOCATED"),
                     "reason": "Non-prod NAT Gateway candidate for single-NAT consolidation",
                     "estimated_monthly_savings_usd": IDLE_NAT_GW_MONTHLY_USD,
                     "recommended_action": "Evaluate single_nat_gateway=true in non-prod",
@@ -193,7 +212,9 @@ def scan_live_aws_waste(region: str, execute: bool) -> list[dict[str, Any]]:
                 "resource_type": "COST_EXPLORER_ANOMALY",
                 "resource_id": anomaly.get("AnomalyId", "unknown"),
                 "region": region,
-                "cost_center": "FINOPS-REVIEW",
+                "cost_center": DEFAULT_COST_CENTER,
+                "owner": DEFAULT_OWNER,
+                "application": DEFAULT_APPLICATION,
                 "reason": f"Cost Explorer anomaly impacting ${impact:.2f}",
                 "estimated_monthly_savings_usd": round(impact, 2),
                 "recommended_action": "Execute runbooks/04-finops-cost-spike-triage.md",
@@ -215,6 +236,11 @@ def summarize_findings(findings: list[dict[str, Any]], *, region: str, dry_run: 
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "mode": "dry-run" if dry_run else "live",
         "region": region,
+        "tags": {
+            "cost_center": DEFAULT_COST_CENTER,
+            "owner": DEFAULT_OWNER,
+            "application": DEFAULT_APPLICATION,
+        },
         "findings_count": len(findings),
         "estimated_monthly_savings_usd": monthly_total,
         "estimated_annual_savings_usd": round(monthly_total * 12, 2),
@@ -230,6 +256,8 @@ def write_csv_report(findings: list[dict[str, Any]], csv_path: Path) -> None:
         "resource_id",
         "region",
         "cost_center",
+        "owner",
+        "application",
         "estimated_monthly_savings_usd",
         "reason",
         "recommended_action",
@@ -251,7 +279,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--dry-run",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Offline mock scan at $0 cost (default: true). Use --no-dry-run for live AWS.",
+        help="Offline mock scan at $0.00 cost (default: true). Use --no-dry-run for live AWS.",
     )
     parser.add_argument(
         "--execute",

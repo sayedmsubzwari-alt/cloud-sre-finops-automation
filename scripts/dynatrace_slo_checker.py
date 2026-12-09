@@ -6,7 +6,9 @@ Returns exit code 0 when deployment promotion is safe, or exit code 2 when
 burn-rate / remaining error budget thresholds breach — enabling automated
 CI/CD canary rollback in Harness or GitHub Actions.
 
-Defaults to `--dry-run` mode ($0 cost, zero Dynatrace SaaS token required).
+Defaults to `--dry-run` mode ($0.00 cost, zero Dynatrace SaaS token required).
+Supports both healthy (`--dry-run`) and breached (`--dry-run --simulate-breach`
+or `--dry-run --scenario breached`) offline evaluations.
 """
 
 from __future__ import annotations
@@ -20,6 +22,13 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from typing import Any
+
+SANITIZED_METADATA: dict[str, str] = {
+    "cost_center": "CC-401-PLATFORM",
+    "owner": "platform-sre-team",
+    "application": "core-platform-api",
+    "endpoint": "https://api.example.com",
+}
 
 
 def setup_logger(level: str = "INFO") -> logging.Logger:
@@ -41,6 +50,9 @@ def get_mock_slo_snapshot(service: str, simulate_breach: bool = False) -> dict[s
     if simulate_breach:
         return {
             "service": service,
+            "endpoint": SANITIZED_METADATA["endpoint"],
+            "cost_center": SANITIZED_METADATA["cost_center"],
+            "owner": SANITIZED_METADATA["owner"],
             "source": "dynatrace-otlp-mock",
             "slo_target_percent": 99.9,
             "current_sli_percent": 98.42,
@@ -52,6 +64,9 @@ def get_mock_slo_snapshot(service: str, simulate_breach: bool = False) -> dict[s
         }
     return {
         "service": service,
+        "endpoint": SANITIZED_METADATA["endpoint"],
+        "cost_center": SANITIZED_METADATA["cost_center"],
+        "owner": SANITIZED_METADATA["owner"],
         "source": "dynatrace-otlp-mock",
         "slo_target_percent": 99.9,
         "current_sli_percent": 99.96,
@@ -90,6 +105,9 @@ def fetch_live_dynatrace_slo(slo_id: str, service: str) -> dict[str, Any]:
 
     return {
         "service": service,
+        "endpoint": SANITIZED_METADATA["endpoint"],
+        "cost_center": SANITIZED_METADATA["cost_center"],
+        "owner": SANITIZED_METADATA["owner"],
         "source": "dynatrace-api-v2",
         "slo_id": slo_id,
         "slo_target_percent": target,
@@ -138,9 +156,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Evaluate Dynatrace/OTel SLO error-budget burn rate for CI/CD rollback gating."
     )
-    parser.add_argument("--service", default="finops-orders-api", help="Target microservice name")
-    parser.add_argument("--slo-id", default="slo-finops-orders-availability", help="Dynatrace SLO ID")
-    parser.add_argument("--max-burn-rate", type=float, default=14.4, help="Max 1h burn rate (Google SRE fast-burn default: 14.4)")
+    parser.add_argument("--service", default="core-platform-api", help="Target microservice name")
+    parser.add_argument("--slo-id", default="slo-core-platform-api-availability", help="Dynatrace SLO ID")
+    parser.add_argument(
+        "--max-burn-rate",
+        type=float,
+        default=14.4,
+        help="Max 1h burn rate (Google SRE fast-burn default: 14.4)",
+    )
     parser.add_argument(
         "--min-budget-remaining",
         type=float,
@@ -151,13 +174,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--dry-run",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Evaluate offline mock payload at $0 cost (default: true).",
+        help="Evaluate offline mock payload at $0.00 cost (default: true). Pass --no-dry-run for live Dynatrace.",
     )
     parser.add_argument(
         "--simulate-breach",
         action="store_true",
         default=False,
         help="In --dry-run mode, simulate an SLO burn-rate breach to test non-zero rollback exit code.",
+    )
+    parser.add_argument(
+        "--scenario",
+        choices=["healthy", "breached"],
+        default="healthy",
+        help="Mock scenario for --dry-run evaluation (healthy or breached).",
     )
     parser.add_argument("--log-level", default="INFO", help="Logging verbosity")
     return parser.parse_args(argv)
@@ -168,8 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     logger = setup_logger(args.log_level)
 
     if args.dry_run:
-        logger.info("Evaluating Dynatrace/OTel SLO gate in $0 --dry-run mode")
-        snapshot = get_mock_slo_snapshot(args.service, simulate_breach=args.simulate_breach)
+        breach_mode = bool(args.simulate_breach or args.scenario == "breached")
+        logger.info("Evaluating Dynatrace/OTel SLO gate in $0 --dry-run mode (breach_simulation=%s)", breach_mode)
+        snapshot = get_mock_slo_snapshot(args.service, simulate_breach=breach_mode)
     else:
         try:
             snapshot = fetch_live_dynatrace_slo(args.slo_id, args.service)
