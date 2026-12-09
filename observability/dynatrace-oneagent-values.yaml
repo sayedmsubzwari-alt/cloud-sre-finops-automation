@@ -1,0 +1,72 @@
+# Dynatrace Operator / OneAgent Helm Values for Amazon EKS (CloudNative FullStack)
+# Reference deployment:
+#   helm upgrade --install dynatrace-operator oci://public.ecr.aws/dynatrace/dynatrace-operator \
+#     --namespace dynatrace --create-namespace -f observability/dynatrace-oneagent-values.yaml
+
+image: public.ecr.aws/dynatrace/dynatrace-operator:1.3.2
+installCRD: true
+
+csidriver:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+operator:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+webhook:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+# DynaKube reference parameters (paired with Kubernetes Secret `dynakube-tokens` from AWS Secrets Manager)
+dynakube:
+  apiUrl: "https://<ENVIRONMENT_ID>.live.dynatrace.com/api"
+  tokens: dynakube-tokens
+  oneAgent:
+    cloudNativeFullStack:
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      args:
+        - --set-host-group=eks-us-east-2-prod
+        - --set-host-tag=CostCenter=CC-4100-CLOUD-PLATFORM
+        - --set-host-tag=Owner=platform-sre-chicago
+      oneAgentResources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 300m
+          memory: 512Mi
+  activeGate:
+    capabilities:
+      - routing
+      - kubernetes-monitoring
+      - metrics-ingest
+    replicas: 2
+    resources:
+      requests:
+        cpu: 150m
+        memory: 384Mi
+      limits:
+        cpu: 500m
+        memory: 768Mi

@@ -1,0 +1,71 @@
+# OpenTelemetry Collector Configuration
+# Runs 100% FREE locally with Prometheus + OTLP receivers, while keeping a documented
+# Dynatrace OTLP HTTP exporter ready for enterprise SaaS ingestion without vendor lock-in.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: finops-orders-api
+          scrape_interval: 15s
+          static_configs:
+            - targets: ["host.docker.internal:8080"]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+    spike_limit_mib: 64
+
+  batch:
+    send_batch_size: 1024
+    timeout: 5s
+
+  # FinOps cardinality guardrail: drop high-cardinality pod/request attributes before SaaS export
+  attributes/finops_filter:
+    actions:
+      - key: http.user_agent
+        action: delete
+      - key: environment
+        value: dev
+        action: upsert
+
+exporters:
+  # Local $0 open-source Prometheus scrape endpoint
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    namespace: otel_sre
+
+  # Structured stdout telemetry debugger for $0 local verification
+  debug:
+    verbosity: basic
+
+  # Enterprise Dynatrace OTLP Exporter (enable in service.pipelines when DYNATRACE_* env vars are set)
+  # Docs: https://docs.dynatrace.com/docs/ingest-from/opentelemetry/getting-started/otlp-export
+  otlphttp/dynatrace:
+    endpoint: "${env:DYNATRACE_OTLP_ENDPOINT:-https://example.live.dynatrace.com/api/v2/otlp}"
+    headers:
+      Authorization: "Api-Token ${env:DYNATRACE_API_TOKEN:-DRY_RUN_PLACEHOLDER}"
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, attributes/finops_filter, batch]
+      exporters: [prometheus, debug]
+      # To stream to Dynatrace SaaS in production, append `otlphttp/dynatrace` to exporters above.
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/finops_filter, batch]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug]

@@ -1,0 +1,25 @@
+# $0 Local Observability Stack: OpenTelemetry Collector + Prometheus
+# Run: docker compose -f observability/docker-compose.observability.yml up
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "4317:4317" # OTLP gRPC receiver
+      - "4318:4318" # OTLP HTTP receiver
+      - "8889:8889" # Prometheus metrics exporter
+    environment:
+      DYNATRACE_OTLP_ENDPOINT: "${DYNATRACE_OTLP_ENDPOINT:-https://example.live.dynatrace.com/api/v2/otlp}"
+      DYNATRACE_API_TOKEN: "${DYNATRACE_API_TOKEN:-DRY_RUN_PLACEHOLDER}"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - otel-collector

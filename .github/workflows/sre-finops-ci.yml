@@ -1,0 +1,75 @@
+name: Cloud SRE & FinOps Automation CI ($0 Dry-Run & Tests)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_live:
+        description: "Set true ONLY for live AWS/Dynatrace integration runs (requires secrets)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-dry-run-cli:
+    name: Pytest, Observability YAML & $0 Dry-Run CLI Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Pytest Suite
+        run: python -m pytest -v
+
+      - name: Validate Observability YAML Configs
+        run: |
+          python3 - <<'PYEOF'
+          import pathlib, yaml
+          for path in sorted(pathlib.Path("observability").glob("*.y*ml")):
+              doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+              assert isinstance(doc, dict) and doc, f"Invalid YAML in {path}"
+          otel = yaml.safe_load(pathlib.Path("observability/otel-collector-config.yaml").read_text(encoding="utf-8"))
+          assert "otlphttp/dynatrace" in otel["exporters"], "Dynatrace OTLP exporter block missing"
+          assert "prometheus" in otel["exporters"], "Prometheus local exporter missing"
+          print("All observability YAML configs validated cleanly at $0!")
+          PYEOF
+
+      - name: Execute CLI Tools in $0 --dry-run Mode
+        run: |
+          python scripts/alb_eks_health_auditor.py --dry-run
+          python scripts/finops_waste_remediator.py --dry-run --output-json /tmp/finops.json --output-csv /tmp/finops.csv
+          python scripts/dynatrace_slo_checker.py --dry-run --service finops-orders-api
+          # Verify simulated SLO breach returns exit code 2 to trigger CI/CD rollback
+          set +e
+          python scripts/dynatrace_slo_checker.py --dry-run --simulate-breach
+          RC=$?
+          set -e
+          test "$RC" -eq 2
+          echo "All SRE & FinOps dry-run CLI checks passed (including rollback exit code 2)!"
+
+  live-audit-gated:
+    name: Manual Live AWS & Dynatrace Audit (Gated)
+    needs: test-and-dry-run-cli
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_live == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Live Audit Guardrail Notice
+        run: |
+          echo "Manual live audit requested. Configure AWS OIDC & DYNATRACE_API_TOKEN secrets to execute --no-dry-run."
