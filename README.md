@@ -1,6 +1,6 @@
 # cloud-sre-finops-automation
 
-![CI Status](https://github.com/YOUR_GITHUB_USERNAME/cloud-sre-finops-automation/actions/workflows/sre-finops-ci.yml/badge.svg)
+![CI Status](https://github.com/sayedmsubzwari-alt/cloud-sre-finops-automation/actions/workflows/sre-finops-ci.yml/badge.svg)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B%20%7C%20Boto3-3776AB?logo=python)](./scripts/)
 [![OpenTelemetry & Dynatrace](https://img.shields.io/badge/Observability-OpenTelemetry%20%2B%20Dynatrace%20OTLP-425CC7)](./observability/otel-collector-config.yaml)
 [![$0 Dry-Run Default](https://img.shields.io/badge/Execution-%240.00%20Dry--Run%20Default-success)](#0-local-execution-guide--sample---dry-run-outputs)
